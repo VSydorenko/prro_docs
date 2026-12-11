@@ -159,7 +159,7 @@ def convert_docx(pandoc: str, src: Path, target: Path) -> bytes:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.md"
         subprocess.run(
-            [pandoc, "-f", "docx", "-t", "gfm", "--wrap=none", "--eol=lf",
+            [pandoc, "-f", "docx+gfm_auto_identifiers", "-t", "gfm", "--wrap=none", "--eol=lf",
              "--lua-filter", str(LUA_FILTER), "--extract-media", str(Path(tmp) / "media"),
              str(src), "-o", str(out)],
             check=True,
@@ -172,11 +172,14 @@ def convert_docx(pandoc: str, src: Path, target: Path) -> bytes:
 # ---------- запис ----------
 
 class Changes:
+    """Збирає зміни, нічого не записуючи; apply() записує все разом, коли план готовий."""
+
     def __init__(self):
         self.added, self.changed, self.removed = [], [], []
         self.paths: set[Path] = set()
+        self.data: dict[Path, bytes] = {}
 
-    def write(self, path: Path, data: bytes, dry: bool):
+    def write(self, path: Path, data: bytes):
         self.paths.add(path)
         if path.exists():
             if path.read_bytes() == data:
@@ -184,14 +187,17 @@ class Changes:
             self.changed.append(path)
         else:
             self.added.append(path)
-        if not dry:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
+        self.data[path] = data
 
-    def remove(self, path: Path, dry: bool):
+    def remove(self, path: Path):
         self.paths.add(path)
         self.removed.append(path)
-        if not dry:
+
+    def apply(self):
+        for path, data in self.data.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        for path in self.removed:
             path.unlink()
 
     def report(self):
@@ -204,20 +210,23 @@ class Changes:
             print("Змін немає: усе вже відповідає скачаним файлам.")
 
 
-def mirror_zip(path: Path, entries, target_dir: Path, ch: Changes, dry: bool):
+def mirror_zip(path: Path, entries, target_dir: Path, ch: Changes):
     zf = zipfile.ZipFile(path)
     wanted = set()
+    root = target_dir.resolve()
     for name, info in entries:
         dest = target_dir / name
+        if not dest.resolve().is_relative_to(root):
+            raise Stop(f"{path.name}: файл з архіву виходить за межі {target_dir.name}: {name!r}")
         data = zf.read(info)
         if dest.suffix.lower() in TEXT_EXT:
             data = to_utf8_bom(data)
-        ch.write(dest, data, dry)
+        ch.write(dest, data)
         wanted.add(dest.resolve())
     if target_dir.exists():
         for f in sorted(target_dir.rglob("*")):
             if f.is_file() and f.resolve() not in wanted:
-                ch.remove(f, dry)
+                ch.remove(f)
 
 
 def changelog_message() -> str:
@@ -283,9 +292,9 @@ def main() -> int:
         for src, kind, target, entries in plan:
             if kind == "docx":
                 pandoc = pandoc or find_pandoc()
-                ch.write(target, convert_docx(pandoc, src, target), args.dry_run)
+                ch.write(target, convert_docx(pandoc, src, target))
             else:
-                mirror_zip(src, entries, target, ch, args.dry_run)
+                mirror_zip(src, entries, target, ch)
     except Stop as e:
         print(f"СТОП: {e}", file=sys.stderr)
         return 2
@@ -294,6 +303,7 @@ def main() -> int:
     ch.report()
     if args.dry_run:
         return 0
+    ch.apply()
 
     done = args.incoming / "_processed" / dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     done.mkdir(parents=True)
