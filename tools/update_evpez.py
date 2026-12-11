@@ -235,7 +235,8 @@ def changelog_message() -> str:
             date = m.group(1)
             continue
         if date and line.strip():
-            block.append(line.strip())
+            # markdown-екранування (1\. , \<) у повідомленні коміту не потрібне
+            block.append(re.sub(r"\\([\\`*_{}\[\]()#+\-.!<>|])", r"\1", line.strip()))
     if not date:
         return "Оновлення документації ЄВПЕЗ"
     return f"Версія {date}\n\n" + "\n".join(block)
