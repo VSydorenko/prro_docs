@@ -250,6 +250,7 @@ def main() -> int:
     ap.add_argument("--incoming", type=Path, default=INCOMING)
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
 
     files = sorted(p for p in args.incoming.iterdir() if p.is_file()) if args.incoming.exists() else []
     if not files:
@@ -297,7 +298,7 @@ def main() -> int:
     done.mkdir(parents=True)
     for f in files:
         shutil.move(str(f), done / f.name)
-    print(f"\nВхідні файли перенесено в {done.relative_to(REPO).as_posix()}")
+    print(f"\nВхідні файли перенесено в {done}")
 
     if args.commit and ch.paths and (ch.added or ch.changed or ch.removed):
         msg = changelog_message()
