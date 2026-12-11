@@ -142,17 +142,21 @@ def classify_docx(path: Path) -> Path:
 # ---------- перетворення ----------
 
 def to_utf8_bom(data: bytes) -> bytes:
-    """Текст оригіналу в UTF-8 з BOM. Сам текст (і декларацію encoding) не змінює."""
+    """Текст оригіналу в UTF-8 з BOM і LF — так XML/XSD завжди лежали в git.
+
+    Сам текст (і декларацію encoding) не змінює. LF явно, а не через core.autocrlf:
+    інакше результат залежав би від налаштувань git того, хто запускає.
+    """
     if data.startswith(BOM):
-        return data
-    try:
-        data.decode("utf-8")
-        return BOM + data
-    except UnicodeDecodeError:
-        pass
-    m = re.match(rb'<\?xml[^>]*encoding=["\']([\w-]+)["\']', data)
-    enc = m.group(1).decode() if m else "windows-1251"
-    return BOM + data.decode(enc).encode("utf-8")
+        data = data[len(BOM):]
+    else:
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            m = re.match(rb'<\?xml[^>]*encoding=["\']([\w-]+)["\']', data)
+            enc = m.group(1).decode() if m else "windows-1251"
+            data = data.decode(enc).encode("utf-8")
+    return BOM + data.replace(b"\r\n", b"\n")
 
 
 def convert_docx(pandoc: str, src: Path, target: Path) -> bytes:
@@ -182,7 +186,11 @@ class Changes:
     def write(self, path: Path, data: bytes):
         self.paths.add(path)
         if path.exists():
-            if path.read_bytes() == data:
+            current = path.read_bytes()
+            if path.suffix.lower() in TEXT_EXT | {".md"}:
+                # робоча копія може мати CRLF (core.autocrlf=true) — для git це той самий файл
+                current = current.replace(b"\r\n", b"\n")
+            if current == data:
                 return
             self.changed.append(path)
         else:
